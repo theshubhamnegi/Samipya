@@ -1,6 +1,6 @@
 # Samipya · सामीप्य
 
-Samipya sends notes, contacts, and links from Android and hosts offline event chat. One host phone runs a local-only Wi-Fi hotspot and serves the chat page to guests in their browsers.
+Samipya sends notes, contacts, and links over Bluetooth LE and hosts offline event chat. An Android host phone can run a local-only Wi-Fi hotspot and serve the chat page to guests in their browsers.
 
 ## Build the Android APK
 
@@ -16,9 +16,11 @@ The APK output is `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Send a note or contact nearby
 
-1. Tap **Send nearby** on the Android host screen. Enter a note, phone number, link, or email address and select its type.
-2. Tap **Send**, choose **Quick Share** in the Android share menu, and select a nearby device. The recipient accepts in Quick Share or, on compatible devices, AirDrop. Phones must be discoverable to each other for nearby transfer. [Google Quick Share guide](https://support.google.com/android/answer/9286773)
-3. A phone number travels as a vCard the recipient can open and import. Links and email addresses are shared as web or mail links. The receiving device controls when and how it opens them.
+1. Install Samipya on two Android phones and turn on Bluetooth. In **Send nearby**, choose a type, enter an item, and tap **Broadcast**. Keep Samipya open during the 60-second offer.
+2. On the receiving phone, open **Receive nearby → Scan**, grant the requested Bluetooth and location access, and tap the offer code shown on the sender’s screen. Samipya uses these permissions to discover beacon frames and does not record location. [Android Bluetooth permissions](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions)
+3. Preview the received item. Copy a note, open the dialer or save a contact, open the browser, or compose an email. The app only opens another app after the recipient taps the relevant action.
+
+Samipya uses an **Eddystone-UID beacon** to advertise its namespace and a fresh offer code. After the recipient selects it, Samipya reads the message over a Bluetooth GATT characteristic, with a 480-byte UTF-8 limit. Anyone nearby who can read that service can receive a broadcast. Use it for items you intend to share publicly. Browse offers in the Android app’s **Receive nearby** screen. [Eddystone-UID format](https://github.com/google/eddystone/tree/master/eddystone-uid)
 
 **Show QR** puts a single item on screen without starting a hotspot or joining a room. Phone, link, and email QRs point to the dialer, browser, or email composer where the scanning app supports those actions. A plain note needs a scanner that can display text. Web links still need network access if their destination is remote.
 

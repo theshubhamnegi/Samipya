@@ -10,6 +10,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -37,6 +38,9 @@ class MainActivity : Activity() {
     private var chatPeer: String? = null
     private var chatDraft = ""
     private var chatView: ChatView? = null
+    private val ble by lazy { BleNearby(this) }
+    private var bleDialog: AlertDialog? = null
+    private var pendingBle: Pair<Boolean, () -> Unit>? = null
     private var lobbyPeople: List<RoomStore.Person> = emptyList()
     private val ui = Handler(Looper.getMainLooper())
     private val liveRefresh = object : Runnable {
@@ -76,6 +80,12 @@ class MainActivity : Activity() {
         super.onPause()
     }
 
+    override fun onStop() {
+        bleDialog?.dismiss()
+        bleDialog = null
+        super.onStop()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("room", selected)
@@ -94,9 +104,48 @@ class MainActivity : Activity() {
     @Deprecated("Platform permission callback")
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == BLE_PERMISSION) {
+            val pending = pendingBle ?: return
+            pendingBle = null
+            if (blePermissions(pending.first).all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) {
+                withBle(pending.first, pending.second)
+            } else Toast.makeText(this, "Allow the requested Bluetooth permissions to continue.", Toast.LENGTH_LONG).show()
+            return
+        }
         if (requestCode != HOTSPOT_PERMISSION) return
         if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) Hosting.start(this)
         else Toast.makeText(this, "Allow the requested Wi-Fi permission in Settings to host.", Toast.LENGTH_LONG).show()
+    }
+
+    private fun blePermissions(sender: Boolean): List<String> = buildList {
+        if (Build.VERSION.SDK_INT >= 31) {
+            add(Manifest.permission.BLUETOOTH_CONNECT)
+            add(if (sender) Manifest.permission.BLUETOOTH_ADVERTISE else Manifest.permission.BLUETOOTH_SCAN)
+        }
+        if (!sender) add(Manifest.permission.ACCESS_FINE_LOCATION)
+    }
+
+    private fun withBle(sender: Boolean, action: () -> Unit) {
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) {
+            Toast.makeText(this, "This phone doesn’t support Bluetooth LE.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val missing = blePermissions(sender).filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isNotEmpty()) {
+            pendingBle = sender to action
+            val requested = if (Manifest.permission.ACCESS_FINE_LOCATION in missing) missing + Manifest.permission.ACCESS_COARSE_LOCATION else missing
+            requestPermissions(requested.toTypedArray(), BLE_PERMISSION)
+        } else if (!ble.enabled) {
+            Toast.makeText(this, "Turn on Bluetooth in Quick Settings and try again.", Toast.LENGTH_LONG).show()
+        } else if (!sender && Build.VERSION.SDK_INT < 31 && !locationEnabled()) {
+            Toast.makeText(this, "Turn on Location in Quick Settings to scan on this Android version.", Toast.LENGTH_LONG).show()
+        } else action()
+    }
+
+    private fun locationEnabled(): Boolean {
+        val manager = getSystemService(LocationManager::class.java) ?: return false
+        return if (Build.VERSION.SDK_INT >= 28) manager.isLocationEnabled
+        else manager.isProviderEnabled(LocationManager.GPS_PROVIDER) || manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
     }
 
     private fun render() {
@@ -123,7 +172,10 @@ class MainActivity : Activity() {
         setContentView(scroll)
         root.label(getString(R.string.app_name), 38, true)
         root.action("Send nearby", true) {
-            showQuickShare { kind, payload -> qrDialog(kind.label, payload.qrText, kind.scanHint) }
+            bleDialog = showBleSender(ble, { withBle(true, it) }) { kind, payload -> qrDialog(kind.label, payload.qrText, kind.scanHint) }
+        }
+        root.action("Receive nearby") {
+            bleDialog = showBleReceiver(ble) { withBle(false, it) }
         }
         when (Hosting.state) {
             Hosting.State.STOPPED -> {
@@ -381,5 +433,8 @@ class MainActivity : Activity() {
     private fun fill(color: Int, radius: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
     private fun dp(value: Int) = (resources.displayMetrics.density * value).roundToInt()
 
-    companion object { private const val HOTSPOT_PERMISSION = 17 }
+    companion object {
+        private const val HOTSPOT_PERMISSION = 17
+        private const val BLE_PERMISSION = 18
+    }
 }
