@@ -18,8 +18,29 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
       - name: Test, lint, and build
-        run: bash gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+        shell: bash
+        run: |
+          gradle_args=(--no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug)
+          build_log=$(mktemp)
+          trap 'rm -f -- "$build_log"' EXIT
+
+          if bash gradlew "${gradle_args[@]}" 2>&1 | tee "$build_log"; then
+            exit 0
+          else
+            build_status=${PIPESTATUS[0]}
+          fi
+
+          if (( build_status == 0 )); then
+            exit 1
+          fi
+          if ! grep -Eq 'https://(repo\.maven\.apache\.org|repo1\.maven\.org)/maven2/.*status code 429' "$build_log"; then
+            exit "$build_status"
+          fi
+
+          echo 'Maven Central returned HTTP 429. Retrying once using the Google-hosted mirror.'
+          SAMIPYA_MAVEN_CENTRAL_MIRROR=google bash gradlew "${gradle_args[@]}"
 
       # Kept your artifact upload so you can also download it from the Actions run tab
       - uses: actions/upload-artifact@v6

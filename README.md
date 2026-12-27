@@ -14,6 +14,8 @@ With JDK 17 and Android SDK 35 available, the equivalent local command on Window
 
 The APK output is `app/build/outputs/apk/debug/app-debug.apk`.
 
+GitHub Actions caches Gradle dependencies. If Maven Central returns HTTP 429, the workflow retries the same checks once through the Google-hosted Maven Central mirror. [Maven Central rate-limit guidance](https://central.sonatype.org/faq/429-error/)
+
 ## Send a note or contact nearby
 
 1. Install Samipya on two Android phones and turn on Bluetooth. In **Send nearby**, choose a type, enter an item, and tap **Broadcast**. Keep Samipya open during the 60-second offer.
