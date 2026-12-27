@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#f7f7ef">
+  <title>Samipya</title>
+  <link rel="stylesheet" href="/app.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <header class="top"><div class="brand">Samipya <span lang="sa">सामीप्य</span></div><span id="status" role="status">Opening room…</span></header>
+  <main>
+    <section id="welcome" class="card welcome">
+      <h1>Nearby chat</h1>
+      <p id="welcome-text">Opening the host’s room.</p>
+      <button id="retry" type="button" hidden>Try again</button>
+      <label id="recovery" hidden>Unsent messages <textarea id="recovery-text" readonly rows="4"></textarea></label>
+    </section>
+    <div id="workspace" class="workspace" hidden>
+      <aside id="directory" class="sidebar">
+        <div class="card selector"><label for="rooms">Room</label><select id="rooms"></select>
+          <p id="identity"></p><p id="notice" role="status" hidden></p>
+        </div>
+        <section id="meetup" class="card" hidden aria-labelledby="meetup-title">
+          <h2 id="meetup-title">Meetup</h2><strong id="meetup-place"></strong><p id="meetup-time"></p><p id="meetup-note"></p>
+        </section>
+        <section class="card"><h2>People</h2><ul id="people"></ul></section>
+      </aside>
+      <section id="conversation" class="card conversation" aria-label="Direct chat">
+        <header class="chat-heading"><button type="button" id="back">People</button><div><h2 id="peer">Messages</h2><p id="presence"></p></div><button type="button" id="block" hidden>Block</button></header>
+        <div id="messages" class="messages" role="log" aria-label="Messages" aria-live="polite">
+          <p class="empty">Choose someone to start a conversation.</p>
+        </div>
+        <p id="chat-status" role="status" hidden></p>
+        <form id="composer" hidden>
+          <label class="sr-only" for="draft">Message</label>
+          <textarea id="draft" rows="1" maxlength="1000" placeholder="Write a message" required></textarea>
+          <button type="submit" class="primary">Send</button>
+        </form>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
