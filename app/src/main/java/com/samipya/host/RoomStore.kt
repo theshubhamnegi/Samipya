@@ -6,13 +6,14 @@ internal class RoomProblem(val status: Int, val code: String, message: String) :
 
 internal class RoomStore(private val now: () -> Long = System::currentTimeMillis) {
     data class Card(val place: String, val time: String, val note: String)
-    data class Person(val id: String, val name: String, val badge: String, val online: Boolean)
+    data class Person(val id: String, val name: String, val badge: String, val online: Boolean, val isHost: Boolean = false)
     data class Message(val id: String, val clientId: String, val senderId: String, val text: String, val order: Long, val at: Long)
     data class ThreadView(val peerId: String, val messages: List<Message>)
     data class GuestRoom(val id: String, val title: String, val card: Card?, val people: List<Person>, val threads: List<ThreadView>, val blocked: List<String>)
     data class Snapshot(val guestId: String, val rooms: List<GuestRoom>, val closed: List<String>, val removed: List<String>)
     data class Join(val cookie: String, val roomId: String)
     data class HostRoom(val id: String, val title: String, val invite: String, val inviteUntil: Long, val card: Card?, val people: List<Person>)
+    data class HostThread(val roomTitle: String, val person: Person, val messages: List<Message>)
 
     private data class Guest(val id: String, val number: Int, var seenAt: Long)
     private data class Room(
@@ -41,6 +42,16 @@ internal class RoomStore(private val now: () -> Long = System::currentTimeMillis
     @Synchronized fun hostRooms(): List<HostRoom> = rooms.values.filterNot { it.closed }.map { room ->
         HostRoom(room.id, room.title, room.invite, room.inviteUntil, room.card, people(room))
     }
+
+    @Synchronized fun hostThread(roomId: String, peerId: String): HostThread {
+        val room = openRoom(roomId)
+        val peer = people(room).firstOrNull { it.id == peerId }
+            ?: problem(404, "person_unavailable", "This guest is no longer in the room.")
+        return HostThread(room.title, peer, room.threads[pair(HOST_ID, peerId)].orEmpty().toList())
+    }
+
+    @Synchronized fun sendFromHost(roomId: String, peerId: String, clientId: String, text: String): Message =
+        sendAs(openRoom(roomId), HOST_ID, peerId, clientId, text)
 
     @Synchronized fun rotate(roomId: String) {
         val room = openRoom(roomId)
@@ -96,7 +107,7 @@ internal class RoomStore(private val now: () -> Long = System::currentTimeMillis
                     else -> null
                 }
             }
-            GuestRoom(room.id, room.title, room.card, people(room), threads, room.blocks.filter { it.first == guest.id }.map { it.second })
+            GuestRoom(room.id, room.title, room.card, listOf(HOST) + people(room), threads, room.blocks.filter { it.first == guest.id }.map { it.second })
         }
         return Snapshot(guest.id, visible, rooms.values.filter { it.closed && guest.id in it.members }.map { it.id },
             rooms.values.filter { guest.id in it.removed }.map { it.id })
@@ -104,25 +115,28 @@ internal class RoomStore(private val now: () -> Long = System::currentTimeMillis
 
     @Synchronized fun send(cookie: String?, roomId: String, peerId: String, clientId: String, text: String): Message {
         val guest = guest(cookie)
-        val room = memberRoom(roomId, guest.id)
-        if (peerId == guest.id || peerId !in room.members) problem(404, "person_unavailable", "This person is no longer available.")
+        return sendAs(memberRoom(roomId, guest.id), guest.id, peerId, clientId, text)
+    }
+
+    private fun sendAs(room: Room, senderId: String, peerId: String, clientId: String, text: String): Message {
+        if (peerId == senderId || (peerId != HOST_ID && peerId !in room.members)) problem(404, "person_unavailable", "This person is no longer available.")
         val body = text.trim()
         if (body.isEmpty() || body.length > 1_000 || !clientId.matches(CLIENT_ID)) problem(400, "invalid_message", "Enter a message of up to 1,000 characters.")
-        val pair = if (guest.id < peerId) guest.id to peerId else peerId to guest.id
+        val pair = pair(senderId, peerId)
         val thread = room.threads[pair]
-        thread?.firstOrNull { it.senderId == guest.id && it.clientId == clientId }?.let { return it }
-        if ((guest.id to peerId) in room.blocks || (peerId to guest.id) in room.blocks) problem(403, "message_blocked", "This conversation cannot accept messages.")
+        thread?.firstOrNull { it.senderId == senderId && it.clientId == clientId }?.let { return it }
+        if ((senderId to peerId) in room.blocks || (peerId to senderId) in room.blocks) problem(403, "message_blocked", "This conversation cannot accept messages.")
         if ((thread?.size ?: 0) >= 200 || room.threads.values.sumOf { it.size } >= 2_000) problem(409, "message_capacity", "This room or conversation has reached its message limit.")
-        if (room.threads.values.sumOf { messages -> messages.count { it.senderId == guest.id && now() - it.at < 10_000 } } >= 20) {
+        if (room.threads.values.sumOf { messages -> messages.count { it.senderId == senderId && now() - it.at < 10_000 } } >= 20) {
             problem(429, "slow_down", "Wait a moment before sending again.")
         }
-        return Message(id(), clientId, guest.id, body, ++sequence, now()).also { room.threads.getOrPut(pair) { mutableListOf() }.add(it) }
+        return Message(id(), clientId, senderId, body, ++sequence, now()).also { room.threads.getOrPut(pair) { mutableListOf() }.add(it) }
     }
 
     @Synchronized fun block(cookie: String?, roomId: String, peerId: String, blocked: Boolean) {
         val guest = guest(cookie)
         val room = memberRoom(roomId, guest.id)
-        if (peerId == guest.id || peerId !in room.members) problem(404, "person_unavailable", "This person is no longer available.")
+        if (peerId == guest.id || (peerId != HOST_ID && peerId !in room.members)) problem(404, "person_unavailable", "This person is no longer available.")
         val pair = guest.id to peerId
         if (blocked) room.blocks.add(pair) else room.blocks.remove(pair)
     }
@@ -146,8 +160,11 @@ internal class RoomStore(private val now: () -> Long = System::currentTimeMillis
     }
 
     private fun id() = UUID.randomUUID().toString()
+    private fun pair(first: String, second: String) = if (first < second) first to second else second to first
 
     companion object {
+        const val HOST_ID = "host"
+        private val HOST = Person(HOST_ID, "Host", "", true, isHost = true)
         private const val INVITE_LIFETIME = 60 * 60 * 1_000L
         private val CLIENT_ID = Regex("[a-zA-Z0-9_-]{8,80}")
     }

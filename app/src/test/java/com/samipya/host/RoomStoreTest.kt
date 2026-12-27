@@ -17,6 +17,20 @@ class RoomStoreTest {
     private fun join(room: String, cookie: String? = null) = store.join(invite(room), cookie).cookie
     private fun guest(cookie: String) = store.snapshot(cookie).guestId
 
+    @Test fun hostChatsInBothDirectionsWithoutGivingGuestsHostPermissions() {
+        val maya = join(friends)
+        val ravi = join(friends)
+        val mayaId = guest(maya)
+        assertTrue(store.snapshot(maya).rooms.single().people.single { it.id == RoomStore.HOST_ID }.isHost)
+        store.send(maya, friends, RoomStore.HOST_ID, "guest-hello", "Are you at the gate?")
+        val reply = store.sendFromHost(friends, mayaId, "host-reply", "Yes, at the east gate")
+        assertEquals(RoomStore.HOST_ID, reply.senderId)
+        assertEquals(reply, store.snapshot(maya).rooms.single().threads.single().messages.last())
+        assertEquals(listOf(mayaId, RoomStore.HOST_ID), store.hostThread(friends, mayaId).messages.map { it.senderId })
+        assertTrue(store.snapshot(ravi).rooms.single().threads.isEmpty())
+        assertThrows(RoomProblem::class.java) { store.sendFromHost(crew, mayaId, "wrong-room", "Hello") }
+    }
+
     @Test fun directMessagesAreVisibleOnlyToParticipantsAndStayInTheirRoom() {
         val maya = join(friends)
         val ravi = join(friends)
@@ -95,7 +109,7 @@ class RoomStoreTest {
         assertTrue(local.hostRooms().single().people.single().online)
         timestamp += 20_000L
         assertFalse(local.hostRooms().single().people.single().online)
-        assertTrue(local.snapshot(cookie).rooms.single().people.single().online)
+        assertTrue(local.snapshot(cookie).rooms.single().people.single { !it.isHost }.online)
         local.pin(room, RoomStore.Card("Lobby", "7:15", "By the stairs"))
         assertEquals("Lobby", local.snapshot(cookie).rooms.single().card?.place)
     }

@@ -12,8 +12,11 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.InputFilter
 import android.view.Gravity
+import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.Button
@@ -26,10 +29,27 @@ import android.widget.Toast
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import java.util.UUID
 import kotlin.math.roundToInt
 
 class MainActivity : Activity() {
     private var selected: String? = null
+    private var chatPeer: String? = null
+    private var chatDraft = ""
+    private var chatView: ChatView? = null
+    private var lobbyPeople: List<RoomStore.Person> = emptyList()
+    private val ui = Handler(Looper.getMainLooper())
+    private val liveRefresh = object : Runnable {
+        override fun run() {
+            val store = Hosting.store
+            val roomId = selected
+            if (store != null && roomId != null) {
+                if (chatView != null) updateChat(store, roomId)
+                else if (store.hostRooms().firstOrNull { it.id == roomId }?.people.orEmpty() != lobbyPeople) render()
+            }
+            ui.postDelayed(this, 1_000)
+        }
+    }
     private val refresh = { render() }
     private val ink = Color.rgb(28, 47, 34)
     private val green = Color.rgb(39, 85, 61)
@@ -38,6 +58,8 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         selected = savedInstanceState?.getString("room")
+        chatPeer = savedInstanceState?.getString("peer")
+        chatDraft = savedInstanceState?.getString("draft").orEmpty()
         render()
     }
 
@@ -45,16 +67,20 @@ class MainActivity : Activity() {
         super.onResume()
         Hosting.listener = refresh
         render()
+        ui.postDelayed(liveRefresh, 1_000)
     }
 
     override fun onPause() {
         if (Hosting.listener === refresh) Hosting.listener = null
+        ui.removeCallbacks(liveRefresh)
         super.onPause()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("room", selected)
+        outState.putString("peer", chatPeer)
+        outState.putString("draft", chatView?.draft?.text?.toString() ?: chatDraft)
     }
 
     private fun startHosting() {
@@ -76,6 +102,15 @@ class MainActivity : Activity() {
     private fun render() {
         if (Hosting.state != Hosting.State.STOPPED) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val store = Hosting.store
+        val roomId = selected
+        val peer = chatPeer
+        if (store != null && roomId != null && peer != null) {
+            showChat(store, roomId, peer)
+            return
+        }
+        chatView = null
+        chatPeer = null
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(18), dp(20), dp(30))
@@ -83,11 +118,7 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply {
             setBackgroundColor(surfaceColor)
             addView(root)
-            if (Build.VERSION.SDK_INT >= 30) setOnApplyWindowInsetsListener { view, insets ->
-                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-                insets
-            }
+            fitSystemBars(this)
         }
         setContentView(scroll)
         root.label(getString(R.string.app_name), 38, true)
@@ -111,8 +142,16 @@ class MainActivity : Activity() {
         val network = Hosting.network ?: return
         val rooms = store.hostRooms()
         selected = selected?.takeIf { id -> rooms.any { it.id == id } } ?: rooms.firstOrNull()?.id
+        val current = rooms.firstOrNull { it.id == selected }
+        lobbyPeople = current?.people.orEmpty()
         root.label("Hosting on ${network.name}", 17, true)
-        root.action("Show Wi-Fi QR", true) { qrDialog("1. Join Wi-Fi", network.wifiQr, "Network: ${network.name}\n${network.password?.let { "Password: $it\n" }.orEmpty()}Stay connected if your phone says there is no internet.") }
+        root.label("Guests join Wi-Fi once, then scan the room QR to open chat in Safari or Chrome.")
+        root.action("1. Wi-Fi QR", true) {
+            qrDialog("1. Join Wi-Fi", network.wifiQr,
+                "Network: ${network.name}\n${network.password?.let { "Password: $it\n" }.orEmpty()}On the guest phone, stay connected if Wi-Fi says it has no internet.",
+                next = current?.let { room -> { showRoomQr(network, room) } })
+        }
+        if (current != null) root.action("2. Open chat QR · ${current.title}", true) { showRoomQr(network, current) }
         root.label("Rooms", 25, true)
         rooms.forEach { room ->
             root.action("${room.title} · ${room.people.size} guests", room.id == selected) {
@@ -124,7 +163,7 @@ class MainActivity : Activity() {
             val name = field("Room name", limit = 48)
             editDialog("Create room", listOf(name), "Create") { selected = store.create(name.text.toString()) }
         }
-        rooms.firstOrNull { it.id == selected }?.let { room ->
+        current?.let { room ->
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(14), dp(12), dp(14), dp(12))
@@ -132,25 +171,118 @@ class MainActivity : Activity() {
             }
             root.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
             card.label(room.title, 24, true)
-            val joinUrl = "${network.origin}/join#invite=${room.invite}"
-            if (room.inviteUntil > System.currentTimeMillis()) {
-                card.action("Show room QR", true) { qrDialog("2. Open ${room.title}", joinUrl, "Guests already on your Wi-Fi can start here.", joinUrl) }
-            } else card.label("Invite expired. Rotate it to admit more guests.")
-            card.action("Rotate invite") { change { store.rotate(room.id) } }
+            card.label("Chat with guests", 20, true)
+            if (room.people.isEmpty()) card.label("Waiting for a guest to open the chat QR on their phone.")
+            room.people.forEach { person ->
+                card.action("Chat with ${person.name} · ${if (person.online) "Online" else "Away"}", true) {
+                    chatPeer = person.id
+                    chatDraft = ""
+                    render()
+                }
+            }
             room.card?.let { card.label(listOf(it.place, it.time, it.note).filter(String::isNotBlank).joinToString(" · ")) }
             card.action(if (room.card == null) "Pin meetup details" else "Edit meetup details") { editCard(store, room) }
             if (room.card != null) card.action("Remove pinned details") { change { store.pin(room.id, null) } }
-            card.label("People", 20, true)
-            if (room.people.isEmpty()) card.label("No guests have joined yet.")
-            room.people.forEach { person ->
-                card.action("${person.name} · ${if (person.online) "Online" else "Away"}") {
-                    confirm("Remove ${person.name}?", "This guest loses access to ${room.title}.", "Remove") { store.remove(room.id, person.id) }
-                }
-            }
-            card.action("Refresh people") { render() }
+            card.action("Rotate invite") { change { store.rotate(room.id) } }
             card.action("End room") { confirm("End ${room.title}?", "This closes all chats in this room.", "End room") { store.close(room.id) } }
         }
         root.action("Stop hosting") { confirm("Stop hosting?", "This closes every room and turns off the hotspot.", "Stop hosting") { Hosting.stop() } }
+    }
+
+    private fun showRoomQr(network: Hosting.Network, room: RoomStore.HostRoom) {
+        if (room.inviteUntil <= System.currentTimeMillis()) {
+            change { Hosting.store?.rotate(room.id) }
+            Hosting.store?.hostRooms()?.firstOrNull { it.id == room.id }?.let { showRoomQr(network, it) }
+            return
+        }
+        val url = "${network.origin}/join#invite=${room.invite}"
+        qrDialog("2. Open chat for ${room.title}", url,
+            "On the guest phone, scan this second QR and tap the link to open chat in Safari or Chrome. It works on your Samipya Wi-Fi.", url)
+    }
+
+    private data class ChatView(val draft: EditText, val messages: LinearLayout, val scroll: ScrollView, val title: TextView,
+                                var rendered: List<RoomStore.Message>? = null)
+
+    private fun showChat(store: RoomStore, roomId: String, peerId: String) {
+        val thread = runCatching { store.hostThread(roomId, peerId) }.getOrNull()
+        if (thread == null) { leaveChat(); return }
+        val savedDraft = chatView?.draft?.text?.toString() ?: chatDraft
+        val frame = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(surfaceColor) }
+        fitSystemBars(frame)
+        val header = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(4)) }
+        frame.addView(header)
+        header.action("Back to ${thread.roomTitle}") { leaveChat() }
+        val title = TextView(this).apply { setTextColor(ink); textSize = 23f; setTypeface(typeface, Typeface.BOLD) }
+        header.addView(title)
+        val messages = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(12)) }
+        val scroll = ScrollView(this).apply { addView(messages) }
+        frame.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        val composer = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(6), dp(16), dp(10)) }
+        val draft = field("Write a message", savedDraft, 1_000).apply { setSingleLine(false); maxLines = 4 }
+        composer.addView(draft, LinearLayout.LayoutParams(0, -2, 1f))
+        composer.addView(Button(this).apply {
+            text = "Send"; isAllCaps = false; setTextColor(Color.WHITE); background = fill(green, 12)
+            setOnClickListener {
+                if (draft.text.isNotBlank()) {
+                    try {
+                        store.sendFromHost(roomId, peerId, UUID.randomUUID().toString(), draft.text.toString())
+                        draft.text.clear()
+                        updateChat(store, roomId)
+                    } catch (error: RoomProblem) { draft.error = error.message }
+                }
+            }
+        }, LinearLayout.LayoutParams(dp(76), dp(48)).apply { marginStart = dp(8) })
+        frame.addView(composer)
+        header.action("Remove guest") {
+            confirm("Remove ${thread.person.name}?", "This guest loses access to ${thread.roomTitle}.", "Remove") { store.remove(roomId, peerId) }
+        }
+        chatView = ChatView(draft, messages, scroll, title)
+        setContentView(frame)
+        updateChat(store, roomId)
+    }
+
+    private fun updateChat(store: RoomStore, roomId: String) {
+        val view = chatView ?: return
+        val peer = chatPeer ?: return
+        val thread = runCatching { store.hostThread(roomId, peer) }.getOrNull()
+        if (thread == null) { leaveChat(); return }
+        val title = "${thread.person.name} · ${if (thread.person.online) "Online" else "Away"}"
+        if (view.title.text != title) view.title.text = title
+        if (view.rendered == thread.messages) return
+        val atBottom = view.rendered == null || !view.scroll.canScrollVertically(1)
+        view.rendered = thread.messages
+        view.messages.removeAllViews()
+        if (thread.messages.isEmpty()) view.messages.label("Send the first message.")
+        thread.messages.forEach { message ->
+            val mine = message.senderId == RoomStore.HOST_ID
+            view.messages.addView(TextView(this).apply {
+                text = message.text
+                textSize = 16f
+                setTextColor(ink)
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                maxWidth = (resources.displayMetrics.widthPixels * 0.78f).toInt()
+                background = fill(if (mine) Color.rgb(225, 238, 223) else Color.WHITE, 12)
+            }, LinearLayout.LayoutParams(-2, -2).apply {
+                gravity = if (mine) Gravity.END else Gravity.START
+                bottomMargin = dp(6)
+            })
+        }
+        if (atBottom) view.scroll.post { view.scroll.scrollTo(0, view.messages.height) }
+    }
+
+    private fun leaveChat() {
+        chatPeer = null
+        chatView = null
+        chatDraft = ""
+        render()
+    }
+
+    private fun fitSystemBars(view: View) {
+        if (Build.VERSION.SDK_INT >= 30) view.setOnApplyWindowInsetsListener { target, insets ->
+            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+            target.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
     }
 
     private fun editCard(store: RoomStore, room: RoomStore.HostRoom) {
@@ -162,7 +294,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun qrDialog(title: String, value: String, hint: String, url: String? = null) {
+    private fun qrDialog(title: String, value: String, hint: String, url: String? = null, next: (() -> Unit)? = null) {
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(18), dp(8), dp(18), dp(12)) }
         val size = minOf(dp(238), resources.displayMetrics.widthPixels - dp(80)).coerceAtLeast(128)
         val matrix = QRCodeWriter().encode(value, BarcodeFormat.QR_CODE, size, size, mapOf(EncodeHintType.CHARACTER_SET to "UTF-8"))
@@ -175,7 +307,9 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(size, size))
         content.label(hint)
         url?.let { content.label(it, 13) }
-        val dialog = AlertDialog.Builder(this).setTitle(title).setView(content).setPositiveButton("Done", null)
+        val dialog = AlertDialog.Builder(this).setTitle(title).setView(content)
+        if (next == null) dialog.setPositiveButton("Done", null)
+        else dialog.setPositiveButton("Next: chat QR") { _, _ -> next() }
         if (url != null) dialog.setNeutralButton("Copy URL") { _, _ ->
             getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Room invite", url))
         }

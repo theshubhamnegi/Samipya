@@ -124,6 +124,7 @@ internal object Hosting {
         }
         worker.execute {
             val rooms = RoomStore()
+            rooms.create("Samipya Room")
             try {
                 val guestServer = GuestServer(candidate.ip, PORT, rooms) { file ->
                     app.assets.open("guest/$file").use { it.readBytes() }

@@ -69,6 +69,14 @@ class GuestServerTest {
             assertTrue(after.getJSONObject("state").toString().contains("Meet at the stairs"))
             assertFalse(JSONObject(request("/api/updates?after=${after.getString("cursor")}", recipient).body).has("state"))
             assertFalse(request("/api/state", observer).body.contains("Meet at the stairs"))
+
+            val senderId = JSONObject(request("/api/state", sender).body).getJSONObject("state").getString("guestId")
+            val hostBody = JSONObject().put("recipientId", RoomStore.HOST_ID).put("clientMessageId", "host-over-http").put("text", "Can you see this, host?")
+            assertEquals(200, request("/api/rooms/$room/messages", sender, hostBody).status)
+            assertEquals("Can you see this, host?", store.hostThread(room, senderId).messages.single().text)
+            store.sendFromHost(room, senderId, "native-host-reply", "Host reply from Android")
+            assertTrue(request("/api/state", sender).body.contains("Host reply from Android"))
+            assertFalse(request("/api/state", observer).body.contains("Host reply from Android"))
         } finally {
             server.stop()
         }

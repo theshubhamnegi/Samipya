@@ -17,6 +17,7 @@
   let failures = 0;
   let ready = false;
   let joining = false;
+  let openHostInRoom = '';
   let notice = '';
   let chatNotice = '';
   let messageSignature = '';
@@ -56,6 +57,7 @@
       if (invite) {
         const joined = await request('/api/join', { inviteToken: invite });
         roomId = joined.roomId;
+        openHostInRoom = roomId;
         history.replaceState(null, '', location.pathname);
       }
       ready = true;
@@ -118,6 +120,11 @@
       showWelcome(notice || 'Scan a room QR to join chat.', false);
       return;
     }
+    if (openHostInRoom === roomId) {
+      const host = room().people.find(person => person.isHost);
+      if (host) selectPeer(host.id);
+      openHostInRoom = '';
+    }
     $('welcome').hidden = true;
     workspace.hidden = false;
     render();
@@ -174,7 +181,7 @@
     if (thread?.messages.length && !document.hidden) markSeen(peerId, thread.messages.at(-1).order);
     renderPeople(current);
     text('peer', active?.name || 'Messages');
-    text('presence', active ? `${active.badge} · ${active.online ? 'Online' : 'Away'}` : '');
+    text('presence', active ? [active.badge, active.online ? 'Online' : 'Away'].filter(Boolean).join(' · ') : '');
     $('composer').hidden = !active || current.blocked.includes(peerId);
     $('block').hidden = !active;
     text('block', current.blocked.includes(peerId) ? 'Unblock' : 'Block');
@@ -214,7 +221,7 @@
       button.dataset.person = person.id;
       button.setAttribute('aria-current', String(person.id === peerId));
       const label = element('span', person.name);
-      label.append(element('small', `${person.badge} · ${person.online ? 'Online' : 'Away'}`));
+      label.append(element('small', [person.badge, person.online ? 'Online' : 'Away'].filter(Boolean).join(' · ')));
       button.append(label);
       const unread = threads.get(person.id)?.filter(message => message.order > readSeen(person.id) && message.senderId !== state.guestId).length;
       if (unread) {

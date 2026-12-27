@@ -120,7 +120,7 @@ internal class GuestServer(
         "rooms" to JSONArray(snapshot.rooms.map { room ->
             obj("id" to room.id, "title" to room.title,
                 "card" to room.card?.let { obj("place" to it.place, "time" to it.time, "note" to it.note) },
-                "people" to JSONArray(room.people.map { obj("id" to it.id, "name" to it.name, "badge" to it.badge, "online" to it.online) }),
+                "people" to JSONArray(room.people.map { obj("id" to it.id, "name" to it.name, "badge" to it.badge, "online" to it.online, "isHost" to it.isHost) }),
                 "threads" to JSONArray(room.threads.map { obj("peerId" to it.peerId, "messages" to JSONArray(it.messages.map(::messageJson))) }),
                 "blocked" to JSONArray(room.blocked))
         }),
