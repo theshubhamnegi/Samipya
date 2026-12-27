@@ -122,6 +122,9 @@ class MainActivity : Activity() {
         }
         setContentView(scroll)
         root.label(getString(R.string.app_name), 38, true)
+        root.action("Send nearby", true) {
+            showQuickShare { kind, payload -> qrDialog(kind.label, payload.qrText, kind.scanHint) }
+        }
         when (Hosting.state) {
             Hosting.State.STOPPED -> {
                 root.label("Host nearby chat", 22, true)

@@ -1,6 +1,6 @@
 # Samipya · सामीप्य
 
-Samipya is an Android host for offline event chat. One phone runs a local-only Wi-Fi hotspot and serves the guest chat page. Guests on iPhone and Android use their existing browser.
+Samipya sends notes, contacts, and links from Android and hosts offline event chat. One host phone runs a local-only Wi-Fi hotspot and serves the chat page to guests in their browsers.
 
 ## Build the Android APK
 
@@ -14,7 +14,15 @@ With JDK 17 and Android SDK 35 available, the equivalent local command on Window
 
 The APK output is `app/build/outputs/apk/debug/app-debug.apk`.
 
-## Try the offline flow
+## Send a note or contact nearby
+
+1. Tap **Send nearby** on the Android host screen. Enter a note, phone number, link, or email address and select its type.
+2. Tap **Send**, choose **Quick Share** in the Android share menu, and select a nearby device. The recipient accepts in Quick Share or, on compatible devices, AirDrop. Phones must be discoverable to each other for nearby transfer. [Google Quick Share guide](https://support.google.com/android/answer/9286773)
+3. A phone number travels as a vCard the recipient can open and import. Links and email addresses are shared as web or mail links. The receiving device controls when and how it opens them.
+
+**Show QR** puts a single item on screen without starting a hotspot or joining a room. Phone, link, and email QRs point to the dialer, browser, or email composer where the scanning app supports those actions. A plain note needs a scanner that can display text. Web links still need network access if their destination is remote.
+
+## Join a chat room
 
 1. Install the debug APK on the Android host. Turn off mobile data on the test phones and use no venue network.
 2. Tap **Start hosting** and grant the requested permission. Samipya opens a default room. Keep the host app open.
