@@ -1,6 +1,5 @@
 package com.samipya.host
 
-import android.content.res.AssetManager
 import fi.iki.elonen.NanoHTTPD
 import org.json.JSONArray
 import org.json.JSONException
@@ -11,15 +10,15 @@ import java.io.IOException
 import java.security.MessageDigest
 
 internal class GuestServer(
-    address: String,
+    private val address: String,
     port: Int,
-    private val assets: AssetManager,
     private val store: RoomStore,
+    readAsset: (String) -> ByteArray,
 ) : NanoHTTPD(address, port) {
-    private val authority = "$address:$port"
-    private val origin = "http://$authority"
+    private val authority get() = "$address:$listeningPort"
+    private val origin get() = "http://$authority"
     private val routes = mapOf("/" to "index.html", "/join" to "index.html", "/app.js" to "app.js", "/app.css" to "app.css")
-    private val cache = routes.values.distinct().associateWith { file -> assets.open("guest/$file").use { it.readBytes() } }
+    private val cache = routes.values.distinct().associateWith(readAsset)
     private val joinAttempts = LinkedHashMap<String, Pair<Long, Int>>(16, 0.75f, true)
 
     override fun serve(session: IHTTPSession): Response {
@@ -109,8 +108,12 @@ internal class GuestServer(
         ?.firstOrNull { it.substringBefore('=').trim() == COOKIE }?.substringAfter('=')?.trim()
 
     private fun ok(body: JSONObject) = json(Response.Status.OK, body)
-    private fun json(status: Response.Status, body: JSONObject) = newFixedLengthResponse(status, "application/json; charset=utf-8", body.toString())
-    private fun status(code: Int) = Response.Status.entries.firstOrNull { it.requestStatus == code } ?: Response.Status.BAD_REQUEST
+    private fun json(status: Response.IStatus, body: JSONObject) = newFixedLengthResponse(status, "application/json; charset=utf-8", body.toString())
+    private fun status(code: Int): Response.IStatus = Response.Status.values().firstOrNull { it.requestStatus == code }
+        ?: object : Response.IStatus {
+            override fun getRequestStatus(): Int = code
+            override fun getDescription(): String = if (code == 429) "429 Too Many Requests" else "$code Request Failed"
+        }
 
     private fun snapshotJson(snapshot: RoomStore.Snapshot) = obj(
         "guestId" to snapshot.guestId, "closed" to JSONArray(snapshot.closed), "removed" to JSONArray(snapshot.removed),

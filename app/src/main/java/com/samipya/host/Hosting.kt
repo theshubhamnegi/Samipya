@@ -1,6 +1,9 @@
 package com.samipya.host
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
@@ -41,9 +44,16 @@ internal object Hosting {
     var store: RoomStore? = null
         private set
 
+    @SuppressLint("MissingPermission") // The applicable runtime permission is checked before starting.
     fun start(context: Context) {
         if (state != State.STOPPED) return
         val app = context.applicationContext
+        val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES
+        else Manifest.permission.ACCESS_FINE_LOCATION
+        if (app.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+            stop("Allow the requested Wi-Fi permission in Settings and try again.")
+            return
+        }
         val wifi = app.getSystemService(WifiManager::class.java)
         if (wifi == null) {
             stop("This device does not provide Wi-Fi hotspot controls.")
@@ -115,8 +125,15 @@ internal object Hosting {
         worker.execute {
             val rooms = RoomStore()
             try {
-                val guestServer = GuestServer(candidate.ip, PORT, app.assets, rooms)
-                guestServer.start(5_000, true)
+                val guestServer = GuestServer(candidate.ip, PORT, rooms) { file ->
+                    app.assets.open("guest/$file").use { it.readBytes() }
+                }
+                try {
+                    guestServer.start(5_000, true)
+                } catch (error: Exception) {
+                    guestServer.stop()
+                    throw error
+                }
                 main.post {
                     if (run != generation) worker.execute { guestServer.stop() }
                     else {

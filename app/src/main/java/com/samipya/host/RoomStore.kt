@@ -75,12 +75,12 @@ internal class RoomStore(private val now: () -> Long = System::currentTimeMillis
     @Synchronized fun join(invite: String, cookie: String?): Join {
         val room = rooms.values.firstOrNull { !it.closed && it.invite == invite && it.inviteUntil > now() }
             ?: problem(404, "invite_expired", "This invite has expired. Scan the current room QR.")
-        val existingId = cookies[cookie]
-        if (existingId in room.removed) problem(403, "removed", "The host removed you from this room.")
-        if (existingId !in room.members && room.members.size >= 20) problem(409, "room_full", "This room is full.")
+        val existingId = cookie?.let(cookies::get)
+        if (existingId != null && existingId in room.removed) problem(403, "removed", "The host removed you from this room.")
+        if ((existingId == null || existingId !in room.members) && room.members.size >= 20) problem(409, "room_full", "This room is full.")
         if (existingId == null && guests.size >= 64) problem(409, "host_capacity", "This hosting session has reached its guest limit.")
-        val guest = guests[existingId] ?: Guest(id(), guests.size + 1, now()).also { guests[it.id] = it }
-        val session = if (existingId != null && cookie != null) cookie else id().also { cookies[it] = guest.id }
+        val guest = existingId?.let(guests::get) ?: Guest(id(), guests.size + 1, now()).also { guests[it.id] = it }
+        val session = cookie?.takeIf { existingId != null } ?: id().also { cookies[it] = guest.id }
         guest.seenAt = now()
         room.members.add(guest.id)
         return Join(session, room.id)
@@ -111,7 +111,7 @@ internal class RoomStore(private val now: () -> Long = System::currentTimeMillis
         val pair = if (guest.id < peerId) guest.id to peerId else peerId to guest.id
         val thread = room.threads[pair]
         thread?.firstOrNull { it.senderId == guest.id && it.clientId == clientId }?.let { return it }
-        if (guest.id to peerId in room.blocks || peerId to guest.id in room.blocks) problem(403, "message_blocked", "This conversation cannot accept messages.")
+        if ((guest.id to peerId) in room.blocks || (peerId to guest.id) in room.blocks) problem(403, "message_blocked", "This conversation cannot accept messages.")
         if ((thread?.size ?: 0) >= 200 || room.threads.values.sumOf { it.size } >= 2_000) problem(409, "message_capacity", "This room or conversation has reached its message limit.")
         if (room.threads.values.sumOf { messages -> messages.count { it.senderId == guest.id && now() - it.at < 10_000 } } >= 20) {
             problem(429, "slow_down", "Wait a moment before sending again.")
@@ -131,7 +131,7 @@ internal class RoomStore(private val now: () -> Long = System::currentTimeMillis
         Person(it.id, "Guest ${it.number}", it.id.take(4).uppercase(), now() - it.seenAt < 18_000)
     }
 
-    private fun guest(cookie: String?): Guest = (guests[cookies[cookie]]
+    private fun guest(cookie: String?): Guest = (cookie?.let(cookies::get)?.let(guests::get)
         ?: problem(401, "session_expired", "Scan a current room QR to reconnect.")).also { it.seenAt = now() }
 
     private fun openRoom(roomId: String): Room = rooms[roomId]?.takeUnless { it.closed }
