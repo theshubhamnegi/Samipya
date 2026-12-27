@@ -204,9 +204,10 @@
   function renderPeople(current) {
     const others = current.people.filter(person => person.id !== state.guestId);
     const list = $('people');
-    if (!others.length) { list.replaceChildren(element('li', 'Share this room’s QR to invite someone.')); return; }
     const focused = document.activeElement?.dataset.person;
-    list.replaceChildren(...others.map(person => {
+    const focusedList = document.activeElement?.closest('ul')?.id;
+    const threads = new Map(current.threads.map(thread => [thread.peerId, thread.messages]));
+    const itemFor = person => {
       const item = element('li');
       const button = element('button', '', 'person');
       button.type = 'button';
@@ -215,8 +216,7 @@
       const label = element('span', person.name);
       label.append(element('small', `${person.badge} · ${person.online ? 'Online' : 'Away'}`));
       button.append(label);
-      const thread = current.threads.find(item => item.peerId === person.id);
-      const unread = thread?.messages.filter(message => message.order > readSeen(person.id) && message.senderId !== state.guestId).length;
+      const unread = threads.get(person.id)?.filter(message => message.order > readSeen(person.id) && message.senderId !== state.guestId).length;
       if (unread) {
         const badge = element('span', String(unread), 'unread');
         badge.setAttribute('aria-label', `${unread} unread`);
@@ -225,8 +225,12 @@
       button.addEventListener('click', () => { selectPeer(person.id); render(); });
       item.append(button);
       return item;
-    }));
-    if (focused) Array.from(list.querySelectorAll('button')).find(button => button.dataset.person === focused)?.focus();
+    };
+    const chats = others.filter(person => threads.has(person.id)).sort((a, b) => threads.get(b.id).at(-1).order - threads.get(a.id).at(-1).order);
+    $('chat-list').hidden = !chats.length;
+    $('chats').replaceChildren(...chats.map(itemFor));
+    list.replaceChildren(...(others.length ? others.map(itemFor) : [element('li', 'Share this room’s QR to invite someone.')]));
+    if (focused && focusedList) Array.from($(focusedList).querySelectorAll('button')).find(button => button.dataset.person === focused)?.focus();
   }
 
   function renderMessages(items, active) {

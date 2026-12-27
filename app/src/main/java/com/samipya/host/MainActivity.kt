@@ -33,7 +33,7 @@ class MainActivity : Activity() {
     private val refresh = { render() }
     private val ink = Color.rgb(28, 47, 34)
     private val green = Color.rgb(39, 85, 61)
-    private val background = Color.rgb(244, 244, 237)
+    private val surfaceColor = Color.rgb(244, 244, 237)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -81,7 +81,7 @@ class MainActivity : Activity() {
             setPadding(dp(20), dp(18), dp(20), dp(30))
         }
         val scroll = ScrollView(this).apply {
-            setBackgroundColor(background)
+            setBackgroundColor(surfaceColor)
             addView(root)
             if (Build.VERSION.SDK_INT >= 30) setOnApplyWindowInsetsListener { view, insets ->
                 val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
